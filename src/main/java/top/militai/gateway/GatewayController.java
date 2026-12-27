@@ -1,0 +1,104 @@
+package top.militai.gateway;
+
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.Min;
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Pattern;
+import jakarta.validation.constraints.Size;
+import java.time.Instant;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
+
+@RestController
+@RequestMapping("/api")
+public class GatewayController {
+    private final ToolCallRepository repository;
+    private final ToolRegistry registry;
+    private final RateLimiter rateLimiter;
+
+    public GatewayController(ToolCallRepository repository, ToolRegistry registry, RateLimiter rateLimiter) {
+        this.repository = repository;
+        this.registry = registry;
+        this.rateLimiter = rateLimiter;
+    }
+
+    public record CallRequest(
+            @NotBlank @Size(max = 64) String tool,
+            @NotBlank @Size(max = 64) String action,
+            @NotBlank @Pattern(regexp = "success|failed|blocked") String status,
+            @NotNull @Min(0) Long latencyMs,
+            @Size(max = 128) String caller,
+            @Size(max = 500) String note) {
+    }
+
+    @GetMapping("/health")
+    public Map<String, Object> health() {
+        return Map.of("status", "ok", "service", "militai-gateway", "version", "0.1.0");
+    }
+
+    @GetMapping("/tools")
+    public List<ToolRegistry.ToolInfo> tools() {
+        return registry.all();
+    }
+
+    @PostMapping("/calls")
+    public ResponseEntity<Map<String, Object>> createCall(
+            @Valid @RequestBody CallRequest request, HttpServletRequest httpRequest) {
+        String caller = (request.caller() == null || request.caller().isBlank())
+                ? httpRequest.getRemoteAddr()
+                : request.caller().trim();
+        if (!rateLimiter.allow(caller)) {
+            Map<String, Object> body = new LinkedHashMap<>();
+            body.put("error", "rate_limited");
+            body.put("message", "too many requests");
+            return ResponseEntity.status(HttpStatus.TOO_MANY_REQUESTS).body(body);
+        }
+        ToolCall saved = repository.save(new ToolCall(
+                request.tool().trim(), request.action().trim(), request.status(),
+                request.latencyMs(), caller, request.note(), Instant.now()));
+        return ResponseEntity.status(HttpStatus.CREATED).body(Map.of(
+                "id", saved.getId(),
+                "tool", saved.getTool(),
+                "status", saved.getStatus(),
+                "latencyMs", saved.getLatencyMs(),
+                "caller", saved.getCaller(),
+                "createdAt", saved.getCreatedAt().toString()));
+    }
+
+    @GetMapping("/calls")
+    public List<ToolCall> recentCalls() {
+        return repository.findTop50ByOrderByCreatedAtDesc();
+    }
+
+    @GetMapping("/calls/stats")
+    public Map<String, Object> stats() {
+        List<ToolCall> calls = repository.findAll();
+        long total = calls.size();
+        long success = calls.stream().filter(c -> "success".equals(c.getStatus())).count();
+        long failed = calls.stream().filter(c -> "failed".equals(c.getStatus())).count();
+        long blocked = calls.stream().filter(c -> "blocked".equals(c.getStatus())).count();
+        double avgLatency = calls.stream().mapToLong(ToolCall::getLatencyMs).average().orElse(0.0);
+        Map<String, Long> byTool = new LinkedHashMap<>();
+        for (ToolCall call : calls) {
+            byTool.merge(call.getTool(), 1L, Long::sum);
+        }
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("total", total);
+        result.put("success", success);
+        result.put("failed", failed);
+        result.put("blocked", blocked);
+        result.put("avgLatencyMs", avgLatency);
+        result.put("byTool", byTool);
+        return result;
+    }
+}
