@@ -28,3 +28,13 @@ gateway:
     backend: ${RATE_LIMIT_BACKEND:memory}
     limit: ${RATE_LIMIT_LIMIT:60}
     window-seconds: ${RATE_LIMIT_WINDOW_SECONDS:60}
+  proxy:
+    connect-timeout-ms: ${PROXY_CONNECT_TIMEOUT_MS:1000}
+    read-timeout-ms: ${PROXY_READ_TIMEOUT_MS:3000}
+    max-retries: ${PROXY_MAX_RETRIES:1}
+    retry-backoff-ms: ${PROXY_RETRY_BACKOFF_MS:100}
+    backends:
+      any2md: ${ANY2MD_BACKEND_URL:}
+      docrag: ${DOCRAG_BACKEND_URL:}
+      invest-opt-engine: ${INVEST_OPT_BACKEND_URL:}
+      agent-guard: ${AGENT_GUARD_BACKEND_URL:}
