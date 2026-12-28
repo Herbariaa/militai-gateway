@@ -2,7 +2,7 @@
 
 MilitAI 的 Spring Boot 网关（Phase 2）：提供工具注册表、调用记录（MySQL）和限流（Redis / 内存）API，为后续把前端工具调用统一收口到后端做准备。
 
-- 状态：**v0.3.0，网关 API、MySQL 持久化、Redis 限流、工具代理转发与 API Key / JWT 鉴权已就绪**；写接口按认证主体的工具/操作白名单授权，限流与调用记录使用认证主体
+- 状态：**v0.4.0，网关 API、MySQL 持久化、Redis 限流、工具代理转发、API Key / JWT 鉴权与 Prometheus 指标 / Grafana 看板已就绪**；写接口按认证主体的工具/操作白名单授权，限流与调用记录使用认证主体
 - 技术栈：Java 17、Spring Boot 3.3、Spring Web、Spring Data JPA、Spring Data Redis、MySQL 8、H2（测试）
 
 ## 功能
@@ -15,6 +15,8 @@ MilitAI 的 Spring Boot 网关（Phase 2）：提供工具注册表、调用记�
 | `POST /api/tools/{id}/invoke` | 代理转发到 `gateway.proxy.backends.<id>` 配置的上游 URL；原样返回 2xx/4xx 响应，自动记录每次调用 |
 | `GET /api/calls` | 最近 50 条调用记录 |
 | `GET /api/calls/stats` | 总数、成功/失败/拦截数、平均延迟、按工具统计 |
+| `GET /actuator/health` | 存活探针（不暴露内部细节） |
+| `GET /actuator/prometheus` | Prometheus 指标：JVM、HTTP 服务端请求计数与延迟直方图，以及网关自定义计数 |
 
 限流：鉴权开启时按认证主体（API Key 的 subject 或 JWT 的 `sub`）做固定窗口限流，客户端自报的 `caller` / `X-Caller` 不再作为限流或记录身份；`AUTH_ENABLED=false` 的本地开发模式才回退到 `caller` / `X-Caller` / 客户端 IP。默认 60 次 / 60 秒；本地默认内存实现，`docker-compose` 使用 Redis 实现。超限返回 `429 {"error":"rate_limited"}`。Redis 不可用时 Redis 限流器会降级为放行（生产环境应加监控告警）。
 
@@ -79,7 +81,7 @@ curl -X POST http://127.0.0.1:8080/api/tools/any2md/invoke \
 
 ## 快速开始
 
-### Docker Compose（MySQL + Redis + 网关）
+### Docker Compose（MySQL + Redis + 网关 + Prometheus + Grafana）
 
 ```bash
 AUTH_API_KEYS='demo-key:demo:*:*' docker compose up --build
@@ -96,7 +98,7 @@ curl http://127.0.0.1:8080/api/calls/stats
 需要一个可用的 MySQL；如果只想跑测试，使用 H2 即可：
 
 ```bash
-mvn test        # 17 个 MockMvc / MockWebServer 集成测试（H2 + 内存限流；测试配置默认关闭鉴权）
+mvn test        # 20 个单元 / MockMvc / MockWebServer 测试（H2 + 内存限流；测试配置默认关闭鉴权）
 AUTH_ENABLED=false mvn spring-boot:run   # 本地开发可关闭鉴权
 ```
 
@@ -120,6 +122,21 @@ AUTH_ENABLED=false mvn spring-boot:run   # 本地开发可关闭鉴权
 | `PROXY_RETRY_BACKOFF_MS` | `100` | 重试前等待毫秒数 |
 | `ANY2MD_BACKEND_URL` / `DOCRAG_BACKEND_URL` / `INVEST_OPT_BACKEND_URL` / `AGENT_GUARD_BACKEND_URL` | 空 | 对应工具的完整上游调用 URL；为空时代理返回 503 |
 | `PORT` | `8080` | 服务端口 |
+
+## 可观测性（Prometheus + Grafana）
+
+`docker compose up -d --build` 会一并启动 Prometheus（http://localhost:9090）和 Grafana（http://localhost:3000，默认 `admin` / `admin`，可用 `GRAFANA_ADMIN_PASSWORD` 覆盖）。Prometheus 每 15 秒抓取网关的 `GET /actuator/prometheus`；Grafana 自动配置 Prometheus 数据源，并在 **MilitAI** 文件夹预置 **MilitAI Gateway** 看板。
+
+网关暴露的关键指标：
+
+| 指标 | 含义 |
+| --- | --- |
+| `http_server_requests_seconds_count` / `_bucket` | 按 `method` / `uri` / `status` 的请求计数与延迟直方图（Actuator 自动提供） |
+| `gateway_rate_limit_rejections_total{endpoint}` | 被限流拒绝的请求数，`endpoint` 为 `calls` 或 `invoke` |
+| `gateway_tool_invocations_total{tool,status}` | 代理工具调用次数，`status` 为 `success` / `failed` / `blocked` |
+| `jvm_memory_used_bytes` 等 | JVM 运行时指标（Actuator 自动提供） |
+
+看板面板：HTTP 请求速率、HTTP p95 延迟、限流拒绝对端点的速率、按工具与结果拆分的调用速率、JVM 堆内存。`GET /actuator/health` 不返回内部细节；Prometheus 端点只读公开，生产部署时应在反向代理层限制访问。
 
 ## 与 MilitAI 的联动规划
 

@@ -17,3 +17,16 @@ gateway:
     backend: memory
     limit: 3
     window-seconds: 60
+
+management:
+  prometheus:
+    metrics:
+      export:
+        enabled: true
+  endpoints:
+    web:
+      exposure:
+        include: health,info,prometheus
+  metrics:
+    tags:
+      application: militai-gateway

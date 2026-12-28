@@ -1,9 +1,11 @@
 package top.militai.gateway;
 
 import static org.hamcrest.Matchers.hasSize;
+import static org.hamcrest.Matchers.containsString;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import org.junit.jupiter.api.BeforeEach;
@@ -85,5 +87,18 @@ class GatewayApiTest {
                         .content(payload("any2md", "unknown", "validation-user")))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.error").value("validation_error"));
+    }
+
+    @Test
+    void prometheusEndpointExposesRateLimitMetrics() throws Exception {
+        for (int i = 0; i < 4; i++) {
+            mvc.perform(post("/api/calls").contentType(MediaType.APPLICATION_JSON)
+                    .content(payload("any2md", "success", "metrics-user")));
+        }
+        mvc.perform(get("/actuator/prometheus"))
+                .andExpect(status().isOk())
+                .andExpect(content().string(containsString("gateway_rate_limit_rejections_total")))
+                .andExpect(content().string(containsString("endpoint=\"calls\"")))
+                .andExpect(content().string(containsString("http_server_requests_seconds")));
     }
 }

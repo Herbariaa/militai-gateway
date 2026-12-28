@@ -1,8 +1,10 @@
 # Changelog
 
-## Unreleased
+## v0.4.0 — 2026-12-29
 
-- [ ] Prometheus metrics endpoint and Grafana dashboard (#3)
+- Added Spring Boot Actuator + Micrometer Prometheus registry; `GET /actuator/prometheus` exposes JVM/HTTP metrics plus custom `gateway_rate_limit_rejections_total{endpoint}` and `gateway_tool_invocations_total{tool,status}` counters (#3).
+- Added Prometheus and Grafana services to `docker-compose.yml`, with a provisioned Prometheus datasource and the "MilitAI Gateway" dashboard (request rate, p95 latency, rate-limit rejections, tool outcomes, JVM heap).
+- Added metrics unit/integration coverage: custom counter registration, rate-limit counter on 429, tool-invocation counter after proxied success (20 tests total).
 
 ## v0.3.0 — 2026-12-29
 

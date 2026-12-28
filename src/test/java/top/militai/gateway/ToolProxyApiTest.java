@@ -1,6 +1,8 @@
 package top.militai.gateway;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.hamcrest.Matchers.containsString;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -253,5 +255,25 @@ class ToolProxyApiTest {
         assertThat(proxyProperties.getMaxRetries()).isEqualTo(1);
         assertThat(proxyProperties.getReadTimeoutMs()).isEqualTo(150);
         assertThat(proxyProperties.getBackends()).containsKey("any2md");
+    }
+
+    @Test
+    void prometheusEndpointExposesToolInvocationMetrics() throws Exception {
+        upstream.setDispatcher(new Dispatcher() {
+            @Override
+            public MockResponse dispatch(RecordedRequest request) {
+                return new MockResponse().setResponseCode(200).setBody("{\"ok\":true}");
+            }
+        });
+        mvc.perform(post("/api/tools/any2md/invoke")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .header("X-Caller", "metrics-proxy")
+                        .content("{}"))
+                .andExpect(status().isOk());
+        mvc.perform(get("/actuator/prometheus"))
+                .andExpect(status().isOk())
+                .andExpect(content().string(containsString("gateway_tool_invocations_total")))
+                .andExpect(content().string(containsString("tool=\"any2md\"")))
+                .andExpect(content().string(containsString("status=\"success\"")));
     }
 }

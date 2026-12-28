@@ -43,3 +43,19 @@ gateway:
       docrag: ${DOCRAG_BACKEND_URL:}
       invest-opt-engine: ${INVEST_OPT_BACKEND_URL:}
       agent-guard: ${AGENT_GUARD_BACKEND_URL:}
+
+management:
+  prometheus:
+    metrics:
+      export:
+        enabled: true
+  endpoints:
+    web:
+      exposure:
+        include: health,info,prometheus
+  endpoint:
+    health:
+      show-details: never
+  metrics:
+    tags:
+      application: ${spring.application.name}

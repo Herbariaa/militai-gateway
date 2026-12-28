@@ -30,18 +30,21 @@ public class GatewayController {
     private final RateLimiter rateLimiter;
     private final ToolProxyService proxyService;
     private final AuthService authService;
+    private final GatewayMetrics metrics;
 
     public GatewayController(
             ToolCallRepository repository,
             ToolRegistry registry,
             RateLimiter rateLimiter,
             ToolProxyService proxyService,
-            AuthService authService) {
+            AuthService authService,
+            GatewayMetrics metrics) {
         this.repository = repository;
         this.registry = registry;
         this.rateLimiter = rateLimiter;
         this.proxyService = proxyService;
         this.authService = authService;
+        this.metrics = metrics;
     }
 
     public record CallRequest(
@@ -55,7 +58,7 @@ public class GatewayController {
 
     @GetMapping("/health")
     public Map<String, Object> health() {
-        return Map.of("status", "ok", "service", "militai-gateway", "version", "0.3.0");
+        return Map.of("status", "ok", "service", "militai-gateway", "version", "0.4.0");
     }
 
     @GetMapping("/tools")
@@ -78,6 +81,7 @@ public class GatewayController {
                     : request.caller().trim();
         }
         if (!rateLimiter.allow(caller)) {
+            metrics.rateLimited("calls");
             Map<String, Object> body = new LinkedHashMap<>();
             body.put("error", "rate_limited");
             body.put("message", "too many requests");

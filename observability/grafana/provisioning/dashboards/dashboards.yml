@@ -1,0 +1,11 @@
+apiVersion: 1
+
+providers:
+  - name: militai
+    orgId: 1
+    folder: MilitAI
+    type: file
+    disableDeletion: false
+    updateIntervalSeconds: 30
+    options:
+      path: /var/lib/grafana/dashboards
