@@ -9,7 +9,7 @@
   </parent>
   <groupId>top.militai</groupId>
   <artifactId>militai-gateway</artifactId>
-  <version>0.3.0</version>
+  <version>0.4.0</version>
   <name>militai-gateway</name>
   <description>Spring Boot gateway for MilitAI tools</description>
   <properties>
@@ -31,6 +31,14 @@
     <dependency>
       <groupId>org.springframework.boot</groupId>
       <artifactId>spring-boot-starter-data-redis</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>org.springframework.boot</groupId>
+      <artifactId>spring-boot-starter-actuator</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>io.micrometer</groupId>
+      <artifactId>micrometer-registry-prometheus</artifactId>
     </dependency>
     <dependency>
       <groupId>com.mysql</groupId>

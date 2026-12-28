@@ -25,18 +25,21 @@ public class ToolProxyService {
     private final RateLimiter rateLimiter;
     private final ObjectMapper objectMapper;
     private final HttpClient httpClient;
+    private final GatewayMetrics metrics;
 
     public ToolProxyService(
             ProxyProperties properties,
             ToolRegistry registry,
             ToolCallRepository repository,
             RateLimiter rateLimiter,
-            ObjectMapper objectMapper) {
+            ObjectMapper objectMapper,
+            GatewayMetrics metrics) {
         this.properties = properties;
         this.registry = registry;
         this.repository = repository;
         this.rateLimiter = rateLimiter;
         this.objectMapper = objectMapper;
+        this.metrics = metrics;
         this.httpClient = HttpClient.newBuilder()
                 .connectTimeout(Duration.ofMillis(properties.getConnectTimeoutMs()))
                 .followRedirects(HttpClient.Redirect.NEVER)
@@ -52,6 +55,7 @@ public class ToolProxyService {
             return error(404, "tool_not_found", toolId, "unknown tool: " + toolId);
         }
         if (!rateLimiter.allow(caller)) {
+            metrics.rateLimited("invoke");
             record(toolId, action, "blocked", 0, caller, "rate_limited");
             return error(429, "rate_limited", toolId, "too many requests");
         }
@@ -159,6 +163,7 @@ public class ToolProxyService {
 
     private void record(String tool, String action, String status, long latencyMs, String caller, String note) {
         repository.save(new ToolCall(tool, action, status, latencyMs, caller, truncate(note, 500), Instant.now()));
+        metrics.toolInvocation(tool, status);
     }
 
     private ProxyResponse error(int status, String code, String tool, String message) {
