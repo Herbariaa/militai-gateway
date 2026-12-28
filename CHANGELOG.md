@@ -2,8 +2,15 @@
 
 ## Unreleased
 
-- [ ] API key / user authentication (#2)
 - [ ] Prometheus metrics endpoint and Grafana dashboard (#3)
+
+## v0.3.0 — 2026-12-29
+
+- Added API key and HS256 JWT authentication for write endpoints (`POST /api/calls`, `POST /api/tools/{id}/invoke`) with per-key tool and operation whitelists (`invoke` / `record`) (#2).
+- Missing credentials return 401 `unauthorized`; invalid or expired credentials return 401 `invalid_credentials`; authenticated principals outside their whitelist receive 403 `forbidden`.
+- Rate limiting and call records now use the authenticated subject instead of the client-supplied `caller` / `X-Caller` when authentication is enabled.
+- Authentication is enabled by default in production config; set `AUTH_ENABLED=false` for local development. Supports `X-API-Key` and `Authorization: Bearer <HS256 JWT>`.
+- Added 6 authentication integration tests covering missing/invalid keys, rate-limit identity, tool whitelist enforcement, successful scoped invocation, valid JWT and wrong signature/expiry/issuer.
 
 ## v0.2.0 — 2026-12-29
 

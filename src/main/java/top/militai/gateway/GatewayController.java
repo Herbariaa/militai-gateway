@@ -29,16 +29,19 @@ public class GatewayController {
     private final ToolRegistry registry;
     private final RateLimiter rateLimiter;
     private final ToolProxyService proxyService;
+    private final AuthService authService;
 
     public GatewayController(
             ToolCallRepository repository,
             ToolRegistry registry,
             RateLimiter rateLimiter,
-            ToolProxyService proxyService) {
+            ToolProxyService proxyService,
+            AuthService authService) {
         this.repository = repository;
         this.registry = registry;
         this.rateLimiter = rateLimiter;
         this.proxyService = proxyService;
+        this.authService = authService;
     }
 
     public record CallRequest(
@@ -52,7 +55,7 @@ public class GatewayController {
 
     @GetMapping("/health")
     public Map<String, Object> health() {
-        return Map.of("status", "ok", "service", "militai-gateway", "version", "0.2.0");
+        return Map.of("status", "ok", "service", "militai-gateway", "version", "0.3.0");
     }
 
     @GetMapping("/tools")
@@ -63,9 +66,17 @@ public class GatewayController {
     @PostMapping("/calls")
     public ResponseEntity<Map<String, Object>> createCall(
             @Valid @RequestBody CallRequest request, HttpServletRequest httpRequest) {
-        String caller = (request.caller() == null || request.caller().isBlank())
-                ? httpRequest.getRemoteAddr()
-                : request.caller().trim();
+        AuthPrincipal principal = authService.requireWrite(httpRequest);
+        String tool = request.tool().trim();
+        authService.require("record", tool, principal);
+        String caller;
+        if (principal != null) {
+            caller = principal.subject();
+        } else {
+            caller = (request.caller() == null || request.caller().isBlank())
+                    ? httpRequest.getRemoteAddr()
+                    : request.caller().trim();
+        }
         if (!rateLimiter.allow(caller)) {
             Map<String, Object> body = new LinkedHashMap<>();
             body.put("error", "rate_limited");
@@ -119,9 +130,16 @@ public class GatewayController {
             @RequestHeader(value = "X-Action", required = false) String action,
             @RequestHeader(value = "X-Caller", required = false) String callerHeader,
             HttpServletRequest httpRequest) {
-        String caller = (callerHeader == null || callerHeader.isBlank())
-                ? httpRequest.getRemoteAddr()
-                : callerHeader;
+        AuthPrincipal principal = authService.requireWrite(httpRequest);
+        authService.require("invoke", id, principal);
+        String caller;
+        if (principal != null) {
+            caller = principal.subject();
+        } else {
+            caller = (callerHeader == null || callerHeader.isBlank())
+                    ? httpRequest.getRemoteAddr()
+                    : callerHeader;
+        }
         ToolProxyService.ProxyResponse result = proxyService.invoke(id, action, caller, contentType, body);
         MediaType mediaType;
         try {

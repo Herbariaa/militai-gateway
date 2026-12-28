@@ -24,6 +24,11 @@ spring:
       timeout: 2s
 
 gateway:
+  auth:
+    enabled: ${AUTH_ENABLED:true}
+    api-keys: ${AUTH_API_KEYS:}
+    jwt-secret: ${AUTH_JWT_SECRET:}
+    jwt-issuer: ${AUTH_JWT_ISSUER:militai}
   rate-limit:
     backend: ${RATE_LIMIT_BACKEND:memory}
     limit: ${RATE_LIMIT_LIMIT:60}
