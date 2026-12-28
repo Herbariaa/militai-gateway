@@ -2,7 +2,7 @@
 
 MilitAI 的 Spring Boot 网关（Phase 2）：提供工具注册表、调用记录（MySQL）和限流（Redis / 内存）API，为后续把前端工具调用统一收口到后端做准备。
 
-- 状态：**v0.2.0，网关 API、MySQL 持久化、Redis 限流与工具代理转发已就绪**；`POST /api/tools/{id}/invoke` 按可配置后端 URL 转发请求，并自动记录调用、延迟、状态与上游错误
+- 状态：**v0.3.0，网关 API、MySQL 持久化、Redis 限流、工具代理转发与 API Key / JWT 鉴权已就绪**；写接口按认证主体的工具/操作白名单授权，限流与调用记录使用认证主体
 - 技术栈：Java 17、Spring Boot 3.3、Spring Web、Spring Data JPA、Spring Data Redis、MySQL 8、H2（测试）
 
 ## 功能
@@ -16,7 +16,32 @@ MilitAI 的 Spring Boot 网关（Phase 2）：提供工具注册表、调用记�
 | `GET /api/calls` | 最近 50 条调用记录 |
 | `GET /api/calls/stats` | 总数、成功/失败/拦截数、平均延迟、按工具统计 |
 
-限流：按 `caller`（请求体里的 caller，未提供时取客户端 IP）做固定窗口限流；默认 60 次 / 60 秒；本地默认内存实现，`docker-compose` 使用 Redis 实现。超限返回 `429 {"error":"rate_limited"}`。Redis 不可用时 Redis 限流器会降级为放行（生产环境应加监控告警）。
+限流：鉴权开启时按认证主体（API Key 的 subject 或 JWT 的 `sub`）做固定窗口限流，客户端自报的 `caller` / `X-Caller` 不再作为限流或记录身份；`AUTH_ENABLED=false` 的本地开发模式才回退到 `caller` / `X-Caller` / 客户端 IP。默认 60 次 / 60 秒；本地默认内存实现，`docker-compose` 使用 Redis 实现。超限返回 `429 {"error":"rate_limited"}`。Redis 不可用时 Redis 限流器会降级为放行（生产环境应加监控告警）。
+
+## 鉴权
+
+写接口（`POST /api/calls`、`POST /api/tools/{id}/invoke`）默认要求凭证（`AUTH_ENABLED=true`）；`GET /api/health`、`/api/tools`、`/api/calls`、`/api/calls/stats` 保持公开。未提供凭证返回 `401 {"error":"unauthorized"}`，凭证错误或过期返回 `401 {"error":"invalid_credentials"}`，超出白名单返回 `403 {"error":"forbidden"}`。本地开发可设置 `AUTH_ENABLED=false` 关闭鉴权。
+
+支持两种凭证：
+
+1. **API Key**：请求头 `X-API-Key: <key>`。白名单通过 `AUTH_API_KEYS` 配置，条目用 `;` 分隔，字段用 `:` 分隔，列表字段用 `|` 分隔：
+
+   ```text
+   key:subject:tools:ops
+   ```
+
+   - `tools`：`*` 或允许调用的工具 id 列表，如 `docrag|invest-opt-engine`
+   - `ops`：`*` 或允许的操作，当前为 `invoke`（代理调用）与 `record`（`POST /api/calls`）
+
+   示例：`AUTH_API_KEYS='frontend-key:frontend:docrag|invest-opt-engine:invoke|record;admin-key:admin:*:*'`
+
+2. **JWT**：请求头 `Authorization: Bearer <token>`，使用 HS256 共享密钥 `AUTH_JWT_SECRET`（至少 32 字节，留空则禁用 JWT），可校验 `AUTH_JWT_ISSUER`（默认 `militai`）。Payload 需包含 `sub`、`exp`（Unix 秒，未过期）、`iss`（与配置一致）、`tools` 与 `ops`（字符串或数组，与 API Key 白名单语义相同）。示例 claims：
+
+   ```json
+   {"sub":"frontend","iss":"militai","exp":1893456000,"tools":["docrag"],"ops":["invoke"]}
+   ```
+
+   已配置的 JWT **不支持** `alg: none` 或其他算法，只接受 HS256。
 
 ## 工具代理
 
@@ -36,6 +61,8 @@ MilitAI 的 Spring Boot 网关（Phase 2）：提供工具注册表、调用记�
 | 上游不可达 / 网络 IO 错误 | `502 {"error":"upstream_unreachable"}` | `failed` |
 | 工具未注册 | `404 {"error":"tool_not_found"}` | 不记录 |
 | 未配置后端 URL | `503 {"error":"upstream_not_configured"}` | `failed` |
+| 未认证 / 凭证无效 | `401` | 不转发、不记录 |
+| 认证主体无该工具/操作权限 | `403 {"error":"forbidden"}` | 不转发、不记录 |
 | 触发限流 | `429 {"error":"rate_limited"}` | `blocked` |
 
 重试仅针对连接/读取超时、网络 IO 和 5xx；默认最多重试 1 次（共 2 次尝试），指数退避留待后续按需扩展。每次代理都会写入 `tool_calls`，`latencyMs` 是包含重试的总耗时，`note` 记录 `upstream HTTP <status> after <n> attempt(s)` 或错误类别。
@@ -43,9 +70,10 @@ MilitAI 的 Spring Boot 网关（Phase 2）：提供工具注册表、调用记�
 启动前为需要的工具配置后端，例如：
 
 ```bash
-ANY2MD_BACKEND_URL=http://127.0.0.1:8000/api/convert mvn spring-boot:run
+ANY2MD_BACKEND_URL=http://127.0.0.1:8000/api/convert \
+AUTH_API_KEYS='demo-key:demo:*:*' mvn spring-boot:run
 curl -X POST http://127.0.0.1:8080/api/tools/any2md/invoke \
-  -H 'Content-Type: application/json' -H 'X-Caller: demo' \
+  -H 'Content-Type: application/json' -H 'X-API-Key: demo-key' \
   -d '{"url":"https://example.com/a.docx"}'
 ```
 
@@ -54,11 +82,11 @@ curl -X POST http://127.0.0.1:8080/api/tools/any2md/invoke \
 ### Docker Compose（MySQL + Redis + 网关）
 
 ```bash
-docker compose up --build
+AUTH_API_KEYS='demo-key:demo:*:*' docker compose up --build
 curl http://127.0.0.1:8080/api/health
 curl http://127.0.0.1:8080/api/tools
 curl -X POST http://127.0.0.1:8080/api/calls \
-  -H 'Content-Type: application/json' \
+  -H 'Content-Type: application/json' -H 'X-API-Key: demo-key' \
   -d '{"tool":"any2md","action":"convert","status":"success","latencyMs":120,"caller":"demo"}'
 curl http://127.0.0.1:8080/api/calls/stats
 ```
@@ -68,8 +96,8 @@ curl http://127.0.0.1:8080/api/calls/stats
 需要一个可用的 MySQL；如果只想跑测试，使用 H2 即可：
 
 ```bash
-mvn test        # 4 个 MockMvc 集成测试（H2 + 内存限流）
-mvn spring-boot:run
+mvn test        # 17 个 MockMvc / MockWebServer 集成测试（H2 + 内存限流；测试配置默认关闭鉴权）
+AUTH_ENABLED=false mvn spring-boot:run   # 本地开发可关闭鉴权
 ```
 
 环境变量：
@@ -82,6 +110,10 @@ mvn spring-boot:run
 | `RATE_LIMIT_BACKEND` | `memory` | `memory` 或 `redis` |
 | `RATE_LIMIT_LIMIT` | `60` | 每个窗口允许的请求数 |
 | `RATE_LIMIT_WINDOW_SECONDS` | `60` | 窗口秒数 |
+| `AUTH_ENABLED` | `true` | 是否要求写接口鉴权；本地开发可设为 `false` |
+| `AUTH_API_KEYS` | 空 | API Key 白名单：`key:subject:tools:ops;...`，`tools`/`ops` 用 `\|` 分隔，`*` 表示全部 |
+| `AUTH_JWT_SECRET` | 空 | HS256 JWT 共享密钥（至少 32 字节）；为空时不接受 JWT |
+| `AUTH_JWT_ISSUER` | `militai` | JWT `iss` 校验值 |
 | `PROXY_CONNECT_TIMEOUT_MS` | `1000` | 上游连接超时 |
 | `PROXY_READ_TIMEOUT_MS` | `3000` | 单次上游请求读取超时 |
 | `PROXY_MAX_RETRIES` | `1` | 超时/5xx 的最多重试次数（不含首次请求） |
@@ -91,11 +123,11 @@ mvn spring-boot:run
 
 ## 与 MilitAI 的联动规划
 
-MilitAI 前端（Vue3）仍默认使用浏览器内计算 / Any2MD 独立服务，静态站点行为不受影响；需要接入网关时用 `VITE_GATEWAY_URL` 开关切换，docrag demo 走 `/api/tools/docrag/invoke`（上游 `/v1/qa`），投资组合 demo 走 `/api/tools/invest-opt-engine/invoke`（上游 `/v1/optimize`），由网关完成限流、调用记录与工具转发，代理调用不需要前端再写 `/api/calls`（鉴权见 Issue #2）。Any2MD 浏览器转换、agent-guard 回放与评测表仍留在本地。
+MilitAI 前端（Vue3）仍默认使用浏览器内计算 / Any2MD 独立服务，静态站点行为不受影响；需要接入网关时用 `VITE_GATEWAY_URL` 开关切换，docrag demo 走 `/api/tools/docrag/invoke`（上游 `/v1/qa`），投资组合 demo 走 `/api/tools/invest-opt-engine/invoke`（上游 `/v1/optimize`），由网关完成鉴权、限流、调用记录与工具转发，代理调用不需要前端再写 `/api/calls`。前端可用 `VITE_GATEWAY_API_KEY` 自动附带 `X-API-Key`；Any2MD 浏览器转换、agent-guard 回放与评测表仍留在本地。
 
 ## 已知限制
 
-- 没有用户登录 / API Key 鉴权；`caller` 字段和 `X-Caller` 请求头是客户端自报，不能作为安全边界。
+- 鉴权支持静态 API Key 白名单与 HS256 JWT，尚未提供密钥轮换、撤销、OIDC/JWKS 或按用户的 RBAC；读取接口保持公开。
 - Redis 限流为固定窗口实现，Redis 故障时降级放行；生产环境需要告警和更严格的策略。
 - 还没有 Prometheus / Grafana 指标；Kubernetes manifests 也尚未添加。
 - 数据库 schema 由 JPA `ddl-auto=update` 管理，生产环境应改为 Flyway / Liquibase 迁移。
