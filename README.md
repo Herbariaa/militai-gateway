@@ -1,6 +1,6 @@
 # militai-gateway
 
-MilitAI 的 Spring Boot 网关（Phase 2）：提供工具注册表、调用记录（MySQL）和限流（Redis / 内存）API，为后续把前端工具调用统一收口到后端做准备。
+MilitAI 的 Spring Boot 网关：把工具注册表、调用记录（MySQL）、限流（Redis / 内存）、经鉴权的工具代理与可观测性统一到一个后端入口。
 
 - 状态：**v0.4.0，网关 API、MySQL 持久化、Redis 限流、工具代理转发、API Key / JWT 鉴权与 Prometheus 指标 / Grafana 看板已就绪**；写接口按认证主体的工具/操作白名单授权，限流与调用记录使用认证主体
 - 技术栈：Java 17、Spring Boot 3.3、Spring Web、Spring Data JPA、Spring Data Redis、MySQL 8、H2（测试）
@@ -51,7 +51,7 @@ MilitAI 的 Spring Boot 网关（Phase 2）：提供工具注册表、调用记�
 
 - `Content-Type`：透传给上游（缺省 `application/json`）
 - `X-Action`：调用记录里的 action（缺省 `invoke`）
-- `X-Caller`：调用记录与限流主体（缺省客户端 IP）
+- `X-Caller`：客户端自报标识；`AUTH_ENABLED=false` 时作为限流与调用记录的回退身份（缺省客户端 IP）；开启鉴权时使用认证主体
 
 行为与映射：
 
@@ -146,7 +146,7 @@ MilitAI 前端（Vue3）仍默认使用浏览器内计算 / Any2MD 独立服务�
 
 - 鉴权支持静态 API Key 白名单与 HS256 JWT，尚未提供密钥轮换、撤销、OIDC/JWKS 或按用户的 RBAC；读取接口保持公开。
 - Redis 限流为固定窗口实现，Redis 故障时降级放行；生产环境需要告警和更严格的策略。
-- 还没有 Prometheus / Grafana 指标；Kubernetes manifests 也尚未添加。
+- Kubernetes manifests 与预置告警规则尚未添加；当前已提供 Prometheus 指标和预置 Grafana 看板。
 - 数据库 schema 由 JPA `ddl-auto=update` 管理，生产环境应改为 Flyway / Liquibase 迁移。
 
 ## License
